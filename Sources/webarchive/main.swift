@@ -115,9 +115,25 @@ func printInfo(_ archive: WebArchive) {
     let groups = Dictionary(grouping: entries) { $0.mimeType ?? "-" }
         .map { (type: $0.key, count: $0.value.count, size: $0.value.reduce(0) { $0 + $1.size }) }
         .sorted { ($1.size, $0.type) < ($0.size, $1.type) }
-    for group in groups {
-        print("  \(group.type)\t\(group.count)個\t\(formatSize(group.size))")
+    let rows = groups.map { group in
+        let size = formatSize(group.size)
+        // 単位は「kB」と「バイト」で文字幅が違うため、数字の部分だけで桁をそろえる
+        let number = String(size.prefix { !$0.isLetter })
+        return (type: group.type, count: "\(group.count)個", number: number, unit: size.dropFirst(number.count))
     }
+    let typeWidth = rows.map(\.type.count).max() ?? 0
+    let countWidth = rows.map(\.count.count).max() ?? 0
+    let numberWidth = rows.map(\.number.count).max() ?? 0
+    for row in rows {
+        let type = row.type + padding(row.type, to: typeWidth)
+        let count = padding(row.count, to: countWidth) + row.count
+        let number = padding(row.number, to: numberWidth) + row.number
+        print("  \(type)  \(count)  \(number)\(row.unit)")
+    }
+}
+
+func padding(_ text: String, to width: Int) -> String {
+    String(repeating: " ", count: width - text.count)
 }
 
 func parseTypes(_ text: String) throws -> [ResourceTypeFilter] {
