@@ -7,7 +7,9 @@ public struct ResourceEntry: Encodable {
         case subresource
     }
 
-    /// 属するフレームの位置。最上位のページは空文字列、その2番目のiframeの1番目のiframeは「2/1」
+    /// 属するフレームの位置
+    ///
+    /// 最上位のページは空文字列、その2番目のiframeの1番目のiframeは「2/1」
     public let frame: String
     public let kind: Kind
     public let url: String?
@@ -18,7 +20,7 @@ public struct ResourceEntry: Encodable {
     public let size: Int
     public let statusCode: Int?
     public let headers: [String: String]?
-    /// 展開先のフォルダーからの相対パス。展開していなければnil
+    /// 展開先のフォルダーからの相対パス（展開していなければnil）
     public internal(set) var extractedPath: String?
 
     init(_ resource: WebResource, kind: Kind, frame: String) {

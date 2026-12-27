@@ -18,7 +18,7 @@ extension WebArchive {
     /// 途中で失敗したら、それまでに保存した内容を削除する
     /// - Parameters:
     ///   - destination: 存在しないか、空のフォルダー
-    ///   - isIncluded: 展開するリソースの条件。省略すると全リソースを展開する
+    ///   - isIncluded: 展開するリソースの条件（省略すると全リソースを展開する）
     /// - Returns: 展開先のパスを含む、展開したリソースの情報
     @discardableResult
     public func extract(

@@ -88,8 +88,8 @@ public struct WebArchiveParser {
 
     private mutating func decodeResponse(_ data: Data, version: String?, at location: String) -> URLResponse? {
         // バージョン付きの形式は、WebKitのソースに「まだ存在しない」と書かれている
-        guard version == nil else {
-            warnings.append(ArchiveWarning(location: location, reason: "未知の形式（バージョン\(version!)）のため読み飛ばします"))
+        if let version {
+            warnings.append(ArchiveWarning(location: location, reason: "未知の形式（バージョン\(version)）のため読み飛ばします"))
             return nil
         }
         if let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) {

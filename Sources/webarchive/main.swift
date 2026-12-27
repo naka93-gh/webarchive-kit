@@ -33,7 +33,7 @@ func formatSize(_ bytes: Int) -> String {
 /// 処理するwebarchive
 struct Input {
     let path: String
-    /// 指定されたフォルダーからの相対パス。ファイルが直接指定されたときはnil
+    /// 指定されたフォルダーからの相対パス（ファイルが直接指定されたときはnil）
     let relativePath: String?
 
     var url: URL { URL(filePath: path) }
@@ -149,7 +149,9 @@ func matches(_ entry: ResourceEntry, _ types: [ResourceTypeFilter]) -> Bool {
     types.isEmpty || types.contains { $0.matches(entry) }
 }
 
-/// 一覧の1行分。フォルダーを処理したときだけ、属するファイルの情報を加える
+/// 一覧の1行分
+///
+/// フォルダーを処理したときだけ、属するファイルの情報を加える
 struct ListItem: Encodable {
     let file: String?
     let entry: ResourceEntry
