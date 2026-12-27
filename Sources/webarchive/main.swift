@@ -1,12 +1,16 @@
 import Foundation
 import WebArchiveKit
 
+/// CLIのバージョン番号
+let version = "0.1.0"
+
 let usage = """
     使い方:
       webarchive info <file>                 ページの概要を表示
       webarchive list <file> [--json]        全リソースの一覧を表示
       webarchive extract <file> [-o <dir>]   中身をフォルダーに展開
       webarchive validate <file>             WebKitが読み込める形式かを検査
+      webarchive version                     バージョンを表示
     """
 
 struct UsageError: Error {
@@ -86,6 +90,10 @@ func run(_ arguments: [String]) throws {
     guard let command = arguments.first else { throw UsageError(message: "コマンドを指定してください") }
     if ["-h", "--help", "help"].contains(command) {
         print(usage)
+        return
+    }
+    if command == "version" {
+        print("webarchive \(version)")
         return
     }
 
