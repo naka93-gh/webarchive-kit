@@ -103,4 +103,19 @@ struct WebArchiveParserTests {
         ]))
         #expect(archive.mainResource.htmlTitle == "日本語の題名")
     }
+
+    @Test(arguments: [
+        ("<title>A&nbsp;B &copy; &#8211; &#x2013; &hellip;</title>", "A B © – – …"),
+        ("<title>D & E &amp; F</title>", "D & E & F"),
+        ("<title>&amp;lt; &unknown;</title>", "&lt; &unknown;"),
+        ("<!-- <title>old</title> --><title>new</title>", "new"),
+        ("<script>'<title>old</title>'</script><title>new</title>", "new"),
+        ("<script>'<!--'</script><title>new</title><!-- -->", "new"),
+        ("<!-- <title>old</title> -->", nil),
+    ] as [(String, String?)])
+    func ブラウザーと同じタイトルを取り出す(html: String, title: String?) throws {
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist(["WebMainResource": resource(data: html)]))
+        #expect(archive.mainResource.htmlTitle == title)
+    }
 }
