@@ -215,7 +215,9 @@ func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throw
             counts.extracted += 1
         } catch ExtractionError.destinationNotEmpty {
             // 途中で止まった展開や、一部の種類だけの展開かもしれないため、「展開済み」とは表示しない
-            print("[skip]  \(relativePath)（展開先あり）")
+            let reason = isUnrelatedFolder(destination, besides: input)
+                ? "同名のフォルダーがあるため展開できません。-oで別の展開先を指定してください" : "展開先あり"
+            print("[skip]  \(relativePath)（\(reason)）")
             counts.skipped += 1
         } catch ExtractionError.noMatchingResources {
             print("[skip]  \(relativePath)（該当なし）")
@@ -230,6 +232,13 @@ func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throw
         print("\n展開 \(counts.extracted)件、スキップ \(counts.skipped)件、失敗 \(counts.failed)件")
     }
     return completed && counts.failed == 0
+}
+
+/// 展開先が、展開結果ではなく、入力と並んで置かれていた同名のフォルダーかを判定する
+func isUnrelatedFolder(_ destination: URL, besides input: Input) -> Bool {
+    let sibling = input.url.deletingPathExtension()
+    return destination.resolvingSymlinksInPath().path == sibling.resolvingSymlinksInPath().path
+        && !FileManager.default.fileExists(atPath: destination.appending(path: "manifest.json").path)
 }
 
 func validate(_ path: String) throws -> Bool {

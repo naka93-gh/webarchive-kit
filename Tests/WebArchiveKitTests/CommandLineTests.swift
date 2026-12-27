@@ -286,6 +286,16 @@ final class CommandLineTests {
         #expect(exists("a/example.com/index.html"))
     }
 
+    @Test func 同名のフォルダーがあって展開できないファイルは理由を表示する() throws {
+        try writeArchive("page.webarchive")
+        try writeArchive("page/b.webarchive")
+        try writeArchive("c.webarchive")
+        #expect(try run(["extract", "."]).lines.contains(
+            "[skip]  page.webarchive（同名のフォルダーがあるため展開できません。-oで別の展開先を指定してください）"))
+        #expect(try run(["extract", "."]).lines.contains("[skip]  c.webarchive（展開先あり）"))
+        #expect(try run(["extract", ".", "-o", "out"]).lines.contains("[ok]    page.webarchive（1個）"))
+    }
+
     @Test func フォルダーの展開はスキップだけなら終了コード0にする() throws {
         try writeArchive("in/a.webarchive")
         #expect(try run(["extract", "in", "-o", "out"]).status == 0)
