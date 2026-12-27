@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .target(name: "WebArchiveKit"),
         .executableTarget(name: "webarchive", dependencies: ["WebArchiveKit"]),
-        .testTarget(name: "WebArchiveKitTests", dependencies: ["WebArchiveKit"]),
+        // CLIのテストがimportせずにバイナリーを起動するため、依存に含める
+        .testTarget(name: "WebArchiveKitTests", dependencies: ["WebArchiveKit", "webarchive"]),
     ]
 )
