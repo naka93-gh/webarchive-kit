@@ -1,8 +1,8 @@
 import Foundation
 
 /// 一覧とmanifest.jsonに出力する、1リソース分の情報
-public struct ResourceEntry: Encodable {
-    public enum Kind: String, Encodable {
+public struct ResourceEntry: Encodable, Sendable {
+    public enum Kind: String, Encodable, Sendable {
         case main
         case subresource
     }
