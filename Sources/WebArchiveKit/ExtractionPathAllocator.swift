@@ -11,15 +11,16 @@ struct ExtractionPathAllocator {
     // macOSのパスの上限は1024バイトで、展開先のフォルダーの分を残す
     private static let maxPathBytes = 600
 
-    private var files: Set<String> = [key(manifestName)]
-    private var directories: Set<String> = [key(framesDirectoryName)]
+    // 「_frames」をフォルダーとして扱うと、同名のホストの内容がiframeのフォルダーに混ざる
+    private var files: Set<String> = [key(manifestName), key(framesDirectoryName)]
+    private var directories: Set<String> = []
 
     mutating func allocate(url: String?, mimeType: String?, frame: String) -> String {
         var components = Self.components(of: url)
         var name = Self.addingExtension(to: components.removeLast(), mimeType: mimeType)
         name = Self.truncate(name)
         var parents = components.map(Self.truncate)
-        if (parents + [name]).joined(separator: "/").utf8.count > Self.maxPathBytes {
+        if Self.storedBytes((parents + [name]).joined(separator: "/")) > Self.maxPathBytes {
             parents = Array(parents.prefix(1))
         }
 
@@ -54,6 +55,11 @@ struct ExtractionPathAllocator {
         path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
     }
 
+    // Foundationは濁点などを分解した形でパスを渡すため、分解後の長さが上限の対象になる
+    private static func storedBytes(_ path: String) -> Int {
+        path.decomposedStringWithCanonicalMapping.utf8.count
+    }
+
     /// URLを、親フォルダーとファイル名に分ける
     /// - Returns: 1つ以上の親フォルダーと、末尾のファイル名
     private static func components(of url: String?) -> [String] {
@@ -78,7 +84,13 @@ struct ExtractionPathAllocator {
     private static func sanitize(_ component: String) -> String {
         // 「:」はFinderで「/」と表示されるため、一緒に置き換える
         let forbidden = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
-        let name = component.components(separatedBy: forbidden).joined(separator: "_")
+        var scalars = String.UnicodeScalarView()
+        for scalar in component.unicodeScalars {
+            // Unicodeで未割り当ての文字を含む名前は、APFSに保存できない
+            let isForbidden = forbidden.contains(scalar) || scalar.properties.generalCategory == .unassigned
+            scalars.append(isForbidden ? "_" : scalar)
+        }
+        let name = String(scalars)
         switch name {
         case "": return "_"
         case ".", "..": return String(repeating: "_", count: name.count)
@@ -97,11 +109,15 @@ struct ExtractionPathAllocator {
     }
 
     private static func truncate(_ name: String) -> String {
-        guard name.utf8.count > maxNameBytes else { return name }
+        guard storedBytes(name) > maxNameBytes else { return name }
         var (stem, suffix) = splitExtension(name)
         if suffix.utf8.count > 20 { (stem, suffix) = (name, "") }
-        while stem.utf8.count + suffix.utf8.count > maxNameBytes { stem.removeLast() }
-        return stem + suffix
+        var bytes = storedBytes(suffix)
+        let kept = stem.prefix { character in
+            bytes += storedBytes(String(character))
+            return bytes <= maxNameBytes
+        }
+        return kept + suffix
     }
 
     private static func splitExtension(_ name: String) -> (stem: String, suffix: String) {

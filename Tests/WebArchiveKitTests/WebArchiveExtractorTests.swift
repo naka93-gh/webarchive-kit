@@ -72,6 +72,47 @@ final class WebArchiveExtractorTests {
         #expect(paths.dropFirst().allSatisfy { $0.hasSuffix(".png") })
     }
 
+    @Test func 濁点やハングルの多い長いURLでも保存できる() throws {
+        let japanese = String(repeating: String(repeating: "ガ", count: 25) + "/", count: 7)
+        let korean = String(repeating: "한", count: 90)
+        let paths = try extract([
+            resource("https://example.com/\(japanese)a.png", mime: "image/png"),
+            resource("https://example.com/\(korean)/\(korean).png", mime: "image/png"),
+        ])
+        #expect(paths.dropFirst().allSatisfy { $0.hasSuffix(".png") })
+    }
+
+    @Test func 未割り当ての文字を含むURLでも保存できる() throws {
+        #expect(try extract([resource("https://example.com/a%CD%B8.png", mime: "image/png")])
+            == ["example.com/index.html", "example.com/a_.png"])
+    }
+
+    @Test func iframeのフォルダーと同名のホストを区別する() throws {
+        #expect(try extract(
+            [resource("http://_frames/1", mime: nil)], subframes: [["WebMainResource": resource()]]
+        ) == ["example.com/index.html", "_frames-2/1", "_frames/1/content/example.com/index.html"])
+    }
+
+    @Test(arguments: [false, true])
+    func 途中で失敗したら保存した内容を残さない(destinationExists: Bool) throws {
+        // 展開先と合わせて、macOSのパスの上限の1024バイトを超えさせる
+        let long = String(repeating: "a", count: 190)
+        let deepDestination = root.appending(path: "\(long)/\(long)/\(long)")
+        if destinationExists {
+            try FileManager.default.createDirectory(at: deepDestination, withIntermediateDirectories: true)
+        }
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist([
+            "WebMainResource": resource(),
+            "WebSubresources": [resource("https://example.com/\(long)/\(long)/\(long)", mime: nil)],
+        ]))
+        #expect(throws: (any Error).self) { try archive.extract(to: deepDestination) }
+        #expect(FileManager.default.fileExists(atPath: deepDestination.path) == destinationExists)
+        if destinationExists {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: deepDestination.path).isEmpty)
+        }
+    }
+
     @Test func iframeの内容を別のフォルダーに保存する() throws {
         let inner: [String: Any] = ["WebMainResource": resource("about:blank")]
         let outer: [String: Any] = ["WebMainResource": resource(), "WebSubframeArchives": [inner]]
