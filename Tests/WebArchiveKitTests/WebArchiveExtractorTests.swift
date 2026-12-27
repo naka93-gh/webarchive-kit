@@ -89,6 +89,32 @@ final class WebArchiveExtractorTests {
         #expect(manifest.first?["extractedPath"] as? String == "example.com/index.html")
     }
 
+    @Test func 条件に一致するリソースだけを全展開と同じパスに保存する() throws {
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist([
+            "WebMainResource": resource(),
+            "WebSubresources": [
+                resource("https://example.com/a", mime: "text/plain"), resource("https://example.com/a?2", mime: "text/css"),
+            ],
+        ]))
+        let all = try archive.extract(to: root.appending(path: "all"))
+        let filtered = try archive.extract(to: destination) { $0.mimeType == "text/css" }
+        #expect(filtered.map(\.extractedPath) == [all[2].extractedPath])
+
+        let files = try FileManager.default.subpathsOfDirectory(atPath: destination.path)
+        #expect(Set(files) == ["example.com", all[2].extractedPath!, "manifest.json"])
+        let data = try Data(contentsOf: destination.appending(path: "manifest.json"))
+        let manifest = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(manifest.map { $0["url"] as? String } == ["https://example.com/a?2"])
+    }
+
+    @Test func 一致するリソースが無ければ展開先を生成しない() throws {
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist(["WebMainResource": resource()]))
+        #expect(throws: ExtractionError.noMatchingResources) { try archive.extract(to: destination) { _ in false } }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
     @Test func 空でない展開先には書き込まない() throws {
         _ = try extract([])
         #expect(throws: ExtractionError.destinationNotEmpty(destination.path)) { try extract([]) }

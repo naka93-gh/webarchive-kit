@@ -4,13 +4,17 @@ import WebArchiveKit
 /// CLIのバージョン番号
 let version = "0.1.0"
 
+let categoryNames = ResourceCategory.allCases.map(\.rawValue).joined(separator: ", ")
+
 let usage = """
     使い方:
-      webarchive info <file>                 ページの概要を表示
-      webarchive list <file> [--json]        全リソースの一覧を表示
-      webarchive extract <file> [-o <dir>]   中身をフォルダーに展開
-      webarchive validate <file>             WebKitが読み込める形式かを検査
-      webarchive version                     バージョンを表示
+      webarchive info <file>                                 ページの概要を表示
+      webarchive list <file> [--type <types>] [--json]       リソースの一覧を表示
+      webarchive extract <file> [--type <types>] [-o <dir>]  中身をフォルダーに展開
+      webarchive validate <file>                             WebKitが読み込める形式かを検査
+      webarchive version                                     バージョンを表示
+
+    <types>には、種類（\(categoryNames)）かMIMEタイプを「,」区切りで指定
     """
 
 struct UsageError: Error {
@@ -54,8 +58,21 @@ func info(_ path: String) throws {
     }
 }
 
-func list(_ path: String, json: Bool) throws {
-    let entries = try loadPrintingWarnings(path).entries
+func parseTypes(_ text: String) throws -> [ResourceTypeFilter] {
+    try text.split(separator: ",", omittingEmptySubsequences: false).map { name in
+        guard let filter = ResourceTypeFilter(String(name)) else {
+            throw UsageError(message: "不明な種類です: \(name)")
+        }
+        return filter
+    }
+}
+
+func matches(_ entry: ResourceEntry, _ types: [ResourceTypeFilter]) -> Bool {
+    types.isEmpty || types.contains { $0.matches(entry) }
+}
+
+func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws {
+    let entries = try loadPrintingWarnings(path).entries.filter { matches($0, types) }
     if json {
         print(String(decoding: try entries.prettyJSON(), as: UTF8.self))
         return
@@ -73,10 +90,10 @@ func list(_ path: String, json: Bool) throws {
     }
 }
 
-func extract(_ path: String, output: String?) throws {
+func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throws {
     let destination = output.map { URL(filePath: $0) }
         ?? URL(filePath: URL(filePath: path).deletingPathExtension().lastPathComponent)
-    let entries = try loadPrintingWarnings(path).extract(to: destination)
+    let entries = try loadPrintingWarnings(path).extract(to: destination) { matches($0, types) }
     print("\(entries.count)個のファイルを展開しました: \(destination.path)")
 }
 
@@ -100,11 +117,15 @@ func run(_ arguments: [String]) throws {
     var files: [String] = []
     var output: String?
     var json = false
+    var types: [ResourceTypeFilter] = []
     var rest = arguments.dropFirst()
     while let argument = rest.popFirst() {
         switch (command, argument) {
         case ("list", "--json"):
             json = true
+        case ("list", "--type"), ("extract", "--type"):
+            guard let value = rest.popFirst() else { throw UsageError(message: "\(argument)には種類が必要です") }
+            types += try parseTypes(value)
         case ("extract", "-o"), ("extract", "--output"):
             guard let value = rest.popFirst() else { throw UsageError(message: "\(argument)には展開先が必要です") }
             output = value
@@ -121,8 +142,8 @@ func run(_ arguments: [String]) throws {
 
     switch command {
     case "info": try info(files[0])
-    case "list": try list(files[0], json: json)
-    case "extract": try extract(files[0], output: output)
+    case "list": try list(files[0], types: types, json: json)
+    case "extract": try extract(files[0], types: types, output: output)
     default: try validate(files[0])
     }
 }
