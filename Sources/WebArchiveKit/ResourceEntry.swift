@@ -61,7 +61,7 @@ extension WebArchive {
 
 extension Encodable {
     /// 差分を比較しやすいよう、キーの順序を固定したJSONに変換する
-    public func prettyJSON() throws -> Data {
+    package func prettyJSON() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(self)
