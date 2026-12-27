@@ -193,24 +193,43 @@ func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws -> Boo
 }
 
 func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throws -> Bool {
-    try forEachArchive(at: path) { input in
-        let archive = try loadPrintingWarnings(input)
-        let destination: URL
-        if let relativePath = input.relativePath {
-            // 別のサブフォルダーにある同名のファイルが、同じ展開先にならないようにする
-            destination = URL(filePath: output ?? ".")
-                .appending(path: (relativePath as NSString).deletingPathExtension)
-        } else {
-            destination = URL(filePath: output ?? input.url.deletingPathExtension().lastPathComponent)
-        }
-        do {
-            let entries = try archive.extract(to: destination) { matches($0, types) }
+    var counts = (extracted: 0, skipped: 0, failed: 0)
+    let completed = try forEachArchive(at: path) { input in
+        guard let relativePath = input.relativePath else {
+            let destination = URL(filePath: output ?? input.url.deletingPathExtension().lastPathComponent)
+            let entries = try loadPrintingWarnings(input).extract(to: destination) { matches($0, types) }
             print("\(entries.count)個のファイルを展開しました: \(destination.path)")
-        } catch ExtractionError.noMatchingResources where input.relativePath != nil {
-            // まとめて処理するときは、その種類を含まないページが混ざるのが普通なので、失敗に数えない
-            printError("\(input.messagePrefix)\(ExtractionError.noMatchingResources)")
+            return
+        }
+
+        let root = output ?? "."
+        if counts == (0, 0, 0) { print("展開先: \(root)\n") }
+        // 別のサブフォルダーにある同名のファイルが、同じ展開先にならないようにする
+        let destination = URL(filePath: root).appending(path: (relativePath as NSString).deletingPathExtension)
+        do {
+            let (archive, warnings) = try load(input)
+            let entries = try archive.extract(to: destination) { matches($0, types) }
+            let warningCount = warnings.isEmpty ? "" : "、警告\(warnings.count)件"
+            print("[ok]    \(relativePath)（\(entries.count)個\(warningCount)）")
+            for warning in warnings { print("        警告: \(warning)") }
+            counts.extracted += 1
+        } catch ExtractionError.destinationNotEmpty {
+            // 途中で止まった展開や、一部の種類だけの展開かもしれないため、「展開済み」とは表示しない
+            print("[skip]  \(relativePath)（展開先あり）")
+            counts.skipped += 1
+        } catch ExtractionError.noMatchingResources {
+            print("[skip]  \(relativePath)（該当なし）")
+            counts.skipped += 1
+        } catch {
+            let reason = (error as? InvalidArchiveError)?.description ?? error.localizedDescription
+            print("[error] \(relativePath): \(reason)")
+            counts.failed += 1
         }
     }
+    if counts != (0, 0, 0) {
+        print("\n展開 \(counts.extracted)件、スキップ \(counts.skipped)件、失敗 \(counts.failed)件")
+    }
+    return completed && counts.failed == 0
 }
 
 func validate(_ path: String) throws -> Bool {
