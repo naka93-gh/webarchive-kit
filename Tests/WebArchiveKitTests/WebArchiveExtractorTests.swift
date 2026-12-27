@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+import WebArchiveKit
+
+final class WebArchiveExtractorTests {
+    private let root = FileManager.default.temporaryDirectory.appending(path: "webarchive-test-\(UUID().uuidString)")
+    private var destination: URL { root.appending(path: "out") }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func extract(_ subresources: [[String: Any]], subframes: [[String: Any]] = []) throws -> [String] {
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist([
+            "WebMainResource": resource(), "WebSubresources": subresources, "WebSubframeArchives": subframes,
+        ]))
+        let resources = [archive.mainResource] + archive.subresources
+        let entries = try archive.extract(to: destination)
+        for (resource, entry) in zip(resources, entries) {
+            #expect(try Data(contentsOf: destination.appending(path: entry.extractedPath!)) == resource.data)
+        }
+        return entries.map { $0.extractedPath! }
+    }
+
+    @Test func URLに沿ったパスに保存する() throws {
+        #expect(try extract([
+            resource("https://example.com/img/%E7%94%BB%E5%83%8F.png?v=1", mime: "image/png"),
+            resource("https://cdn.example.com:8080/css2?family=A", mime: "text/css"),
+            resource("data:image/gif;base64,AAAA", mime: "image/gif"),
+        ]) == [
+            "example.com/index.html", "example.com/img/画像.png", "cdn.example.com_8080/css2.css", "data/file.gif",
+        ])
+    }
+
+    @Test func 同じパスになるリソースをすべて残す() throws {
+        #expect(try extract([
+            resource("https://example.com/a.css?1", mime: "text/css", data: "1"),
+            resource("https://example.com/a.css?2", mime: "text/css", data: "2"),
+            resource("https://example.com/A.css", mime: "text/css", data: "3"),
+        ]).dropFirst() == ["example.com/a.css", "example.com/a-2.css", "example.com/A-3.css"])
+    }
+
+    @Test func ファイルとフォルダーが同名でも両方を残す() throws {
+        #expect(try extract([
+            resource("https://example.com/a", mime: nil, data: "1"),
+            resource("https://example.com/a/b", mime: nil, data: "2"),
+            resource("https://example.com/c/d", mime: nil, data: "3"),
+            resource("https://example.com/c", mime: nil, data: "4"),
+        ]).dropFirst() == ["example.com/a", "example.com/a-2/b", "example.com/c/d", "example.com/c-2"])
+    }
+
+    @Test func 展開先の外に書き込まない() throws {
+        let paths = try extract([
+            resource("https://example.com/../../evil.txt", mime: "text/plain"),
+            resource("https://example.com/%2e%2e/%2E%2E/evil.txt", mime: "text/plain"),
+            resource("https://example.com/..%2F..%2Fevil.txt", mime: "text/plain"),
+            resource("file:///etc/evil.txt", mime: "text/plain"),
+            resource("https://../evil.txt", mime: "text/plain"),
+        ])
+        #expect(paths.allSatisfy { !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["out"])
+    }
+
+    @Test func 長いURLでも保存できる() throws {
+        let long = String(repeating: "あ", count: 300)
+        let deep = String(repeating: "folder/", count: 300)
+        let paths = try extract([
+            resource("https://example.com/\(long).png", mime: "image/png", data: "1"),
+            resource("https://example.com/\(long).png?2", mime: "image/png", data: "2"),
+            resource("https://example.com/\(deep)a.png", mime: "image/png", data: "3"),
+        ])
+        #expect(Set(paths).count == 4)
+        #expect(paths.dropFirst().allSatisfy { $0.hasSuffix(".png") })
+    }
+
+    @Test func iframeの内容を別のフォルダーに保存する() throws {
+        let inner: [String: Any] = ["WebMainResource": resource("about:blank")]
+        let outer: [String: Any] = ["WebMainResource": resource(), "WebSubframeArchives": [inner]]
+        #expect(try extract([], subframes: [outer]) == [
+            "example.com/index.html", "_frames/1/content/example.com/index.html",
+            "_frames/1/1/content/about/blank.html",
+        ])
+    }
+
+    @Test func 対応表を保存する() throws {
+        _ = try extract([])
+        let data = try Data(contentsOf: destination.appending(path: "manifest.json"))
+        let manifest = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(manifest.first?["url"] as? String == "https://example.com/")
+        #expect(manifest.first?["extractedPath"] as? String == "example.com/index.html")
+    }
+
+    @Test func 空でない展開先には書き込まない() throws {
+        _ = try extract([])
+        #expect(throws: ExtractionError.destinationNotEmpty(destination.path)) { try extract([]) }
+    }
+}
