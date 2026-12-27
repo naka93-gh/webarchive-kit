@@ -14,7 +14,11 @@ extension WebResource {
 
     private var decodedText: String {
         if let textEncodingName {
-            let encoding = CFStringConvertIANACharSetNameToEncoding(textEncodingName as CFString)
+            var encoding = CFStringConvertIANACharSetNameToEncoding(textEncodingName as CFString)
+            // 厳密なShift_JISだと、「①」などの機種依存文字が1つあるだけで全体を変換できない
+            if encoding == CFStringEncoding(CFStringEncodings.shiftJIS.rawValue) {
+                encoding = CFStringEncoding(CFStringEncodings.dosJapanese.rawValue)
+            }
             if encoding != kCFStringEncodingInvalidId,
                 let text = String(
                     data: data, encoding: .init(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding)))

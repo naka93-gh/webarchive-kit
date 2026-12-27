@@ -93,4 +93,14 @@ struct WebArchiveParserTests {
         ]))
         #expect(archive.mainResource.htmlTitle == "日本語 & 題名")
     }
+
+    @Test func 機種依存文字を含むShift_JISのタイトルを取り出す() throws {
+        var html = "<title>日本語の題名</title>".data(using: .shiftJIS)!
+        html.append(contentsOf: [0x87, 0x40])  // CP932の「①」
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist([
+            "WebMainResource": resource(extra: ["WebResourceData": html, "WebResourceTextEncodingName": "Shift_JIS"])
+        ]))
+        #expect(archive.mainResource.htmlTitle == "日本語の題名")
+    }
 }
