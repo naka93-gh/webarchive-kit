@@ -12,7 +12,7 @@ let usage = """
       webarchive list <path> [--type <types>] [--json]       リソースの一覧を表示
       webarchive extract <path> [--type <types>] [-o <dir>]  中身をフォルダーに展開
       webarchive validate <path>                             WebKitが読み込める形式かを検査
-      webarchive version                                     バージョンを表示
+      webarchive version, --version                          バージョンを表示
 
     <path>には、webarchiveか、webarchiveの入ったフォルダーを指定（サブフォルダーも対象）
     <types>には、種類（\(categoryNames)）かMIMEタイプを「,」区切りで指定
@@ -258,7 +258,7 @@ func run(_ arguments: [String]) throws -> Bool {
         print(usage)
         return true
     }
-    if command == "version" {
+    if ["--version", "version"].contains(command) {
         print("webarchive \(version)")
         return true
     }
