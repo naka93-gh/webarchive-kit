@@ -32,10 +32,11 @@ func formatSize(_ bytes: Int) -> String {
 
 /// 処理するwebarchive
 struct Input {
-    let url: URL
+    let path: String
     /// 指定されたフォルダーからの相対パス。ファイルが直接指定されたときはnil
     let relativePath: String?
 
+    var url: URL { URL(filePath: path) }
     var messagePrefix: String { relativePath.map { "\($0): " } ?? "" }
 }
 
@@ -57,18 +58,18 @@ func describe(_ error: Error) -> String {
 /// フォルダーのときは、一部が失敗しても残りを処理する
 /// - Returns: すべて成功したか
 func forEachArchive(at path: String, _ body: (Input) throws -> Void) throws -> Bool {
-    let root = URL(filePath: path)
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
-        try body(Input(url: root, relativePath: nil))
+        try body(Input(path: path, relativePath: nil))
         return true
     }
 
-    let paths = try findWebArchives(in: root)
+    let paths = try findWebArchives(in: URL(filePath: path))
     guard !paths.isEmpty else { throw NoArchivesError(path: path) }
     var failureCount = 0
     for relativePath in paths {
-        let input = Input(url: root.appending(path: relativePath), relativePath: relativePath)
+        let input = Input(
+            path: (path as NSString).appendingPathComponent(relativePath), relativePath: relativePath)
         do {
             try autoreleasepool { try body(input) }
         } catch {
@@ -197,14 +198,25 @@ func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throw
 }
 
 func validate(_ path: String) throws -> Bool {
-    try forEachArchive(at: path) { input in
-        let (_, warnings) = try load(input)
-        for warning in warnings { print("\(input.messagePrefix)警告: \(warning)") }
-        print(input.messagePrefix + (warnings.isEmpty ? "有効です" : "有効です（警告\(warnings.count)件）"))
+    var allValid = true
+    let completed = try forEachArchive(at: path) { input in
+        // 無効な結果も検査の結果なので、保存や検索で抜け落ちないよう、標準出力に出す
+        do {
+            let (_, warnings) = try load(input)
+            print("[valid]   \(input.path)" + (warnings.isEmpty ? "" : "（警告\(warnings.count)件）"))
+            for warning in warnings { print("          警告: \(warning)") }
+        } catch let error as InvalidArchiveError {
+            print("[invalid] \(input.path): \(error)")
+            allValid = false
+        } catch {
+            print("[error]   \(input.path): \(error.localizedDescription)")
+            allValid = false
+        }
     }
+    return completed && allValid
 }
 
-/// - Returns: すべてのファイルを処理できたか
+/// - Returns: すべてのファイルを処理でき、検査では有効だったか
 func run(_ arguments: [String]) throws -> Bool {
     guard let command = arguments.first else { throw UsageError(message: "コマンドを指定してください") }
     if ["-h", "--help", "help"].contains(command) {
