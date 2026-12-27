@@ -8,12 +8,13 @@ let categoryNames = ResourceCategory.allCases.map(\.rawValue).joined(separator: 
 
 let usage = """
     使い方:
-      webarchive info <file>                                 ページの概要を表示
-      webarchive list <file> [--type <types>] [--json]       リソースの一覧を表示
-      webarchive extract <file> [--type <types>] [-o <dir>]  中身をフォルダーに展開
-      webarchive validate <file>                             WebKitが読み込める形式かを検査
+      webarchive info <path>                                 ページの概要を表示
+      webarchive list <path> [--type <types>] [--json]       リソースの一覧を表示
+      webarchive extract <path> [--type <types>] [-o <dir>]  中身をフォルダーに展開
+      webarchive validate <path>                             WebKitが読み込める形式かを検査
       webarchive version                                     バージョンを表示
 
+    <path>には、webarchiveか、webarchiveの入ったフォルダーを指定（サブフォルダーも対象）
     <types>には、種類（\(categoryNames)）かMIMEタイプを「,」区切りで指定
     """
 
@@ -29,20 +30,80 @@ func formatSize(_ bytes: Int) -> String {
     bytes.formatted(.byteCount(style: .file, spellsOutZero: false))
 }
 
-func load(_ path: String) throws -> (archive: WebArchive, warnings: [ArchiveWarning]) {
+/// 処理するwebarchive
+struct Input {
+    let url: URL
+    /// 指定されたフォルダーからの相対パス。ファイルが直接指定されたときはnil
+    let relativePath: String?
+
+    var messagePrefix: String { relativePath.map { "\($0): " } ?? "" }
+}
+
+struct NoArchivesError: Error {
+    let path: String
+}
+
+func describe(_ error: Error) -> String {
+    switch error {
+    case let error as InvalidArchiveError: "無効なwebarchiveです: \(error)"
+    case let error as ExtractionError: "エラー: \(error)"
+    case let error as NoArchivesError: "エラー: webarchiveがありません: \(error.path)"
+    default: "エラー: \(error.localizedDescription)"
+    }
+}
+
+/// 指定されたファイルか、フォルダーの中の全webarchiveを順に処理する
+///
+/// フォルダーのときは、一部が失敗しても残りを処理する
+/// - Returns: すべて成功したか
+func forEachArchive(at path: String, _ body: (Input) throws -> Void) throws -> Bool {
+    let root = URL(filePath: path)
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        try body(Input(url: root, relativePath: nil))
+        return true
+    }
+
+    let paths = try findWebArchives(in: root)
+    guard !paths.isEmpty else { throw NoArchivesError(path: path) }
+    var failureCount = 0
+    for relativePath in paths {
+        let input = Input(url: root.appending(path: relativePath), relativePath: relativePath)
+        do {
+            try autoreleasepool { try body(input) }
+        } catch {
+            printError(input.messagePrefix + describe(error))
+            failureCount += 1
+        }
+    }
+    if failureCount > 0 { printError("\(paths.count)件中\(failureCount)件を処理できませんでした") }
+    return failureCount == 0
+}
+
+func load(_ input: Input) throws -> (archive: WebArchive, warnings: [ArchiveWarning]) {
     var parser = WebArchiveParser()
-    let archive = try parser.parse(Data(contentsOf: URL(filePath: path)))
+    let archive = try parser.parse(Data(contentsOf: input.url))
     return (archive, parser.warnings)
 }
 
-func loadPrintingWarnings(_ path: String) throws -> WebArchive {
-    let (archive, warnings) = try load(path)
-    for warning in warnings { printError("警告: \(warning)") }
+func loadPrintingWarnings(_ input: Input) throws -> WebArchive {
+    let (archive, warnings) = try load(input)
+    for warning in warnings { printError("\(input.messagePrefix)警告: \(warning)") }
     return archive
 }
 
-func info(_ path: String) throws {
-    let archive = try loadPrintingWarnings(path)
+func info(_ path: String) throws -> Bool {
+    var isFirst = true
+    return try forEachArchive(at: path) { input in
+        let archive = try loadPrintingWarnings(input)
+        if !isFirst { print() }
+        isFirst = false
+        if let relativePath = input.relativePath { print("ファイル:   \(relativePath)") }
+        printInfo(archive)
+    }
+}
+
+func printInfo(_ archive: WebArchive) {
     let entries = archive.entries
     print("URL:        \(archive.mainResource.url ?? "-")")
     print("タイトル:   \(archive.mainResource.htmlTitle ?? "-")")
@@ -71,14 +132,37 @@ func matches(_ entry: ResourceEntry, _ types: [ResourceTypeFilter]) -> Bool {
     types.isEmpty || types.contains { $0.matches(entry) }
 }
 
-func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws {
-    let entries = try loadPrintingWarnings(path).entries.filter { matches($0, types) }
-    if json {
-        print(String(decoding: try entries.prettyJSON(), as: UTF8.self))
-        return
+/// 一覧の1行分。フォルダーを処理したときだけ、属するファイルの情報を加える
+struct ListItem: Encodable {
+    let file: String?
+    let entry: ResourceEntry
+
+    private enum CodingKeys: CodingKey {
+        case file
     }
-    print("FRAME\tSTATUS\tSIZE\tTYPE\tURL")
-    for entry in entries {
+
+    func encode(to encoder: Encoder) throws {
+        try entry.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(file, forKey: .file)
+    }
+}
+
+func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws -> Bool {
+    var items: [ListItem] = []
+    var hasFileColumn = false
+    let succeeded = try forEachArchive(at: path) { input in
+        hasFileColumn = input.relativePath != nil
+        items += try loadPrintingWarnings(input).entries.filter { matches($0, types) }
+            .map { ListItem(file: input.relativePath, entry: $0) }
+    }
+    if json {
+        print(String(decoding: try items.prettyJSON(), as: UTF8.self))
+        return succeeded
+    }
+    print((hasFileColumn ? "FILE\t" : "") + "FRAME\tSTATUS\tSIZE\tTYPE\tURL")
+    for item in items {
+        let entry = item.entry
         let columns = [
             entry.frame.isEmpty ? "-" : entry.frame,
             entry.statusCode.map(String.init) ?? "-",
@@ -86,32 +170,50 @@ func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws {
             entry.mimeType ?? "-",
             entry.url ?? "-",
         ]
-        print(columns.joined(separator: "\t"))
+        print(((item.file.map { [$0] } ?? []) + columns).joined(separator: "\t"))
+    }
+    return succeeded
+}
+
+func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throws -> Bool {
+    try forEachArchive(at: path) { input in
+        let archive = try loadPrintingWarnings(input)
+        let destination: URL
+        if let relativePath = input.relativePath {
+            // 別のサブフォルダーにある同名のファイルが、同じ展開先にならないようにする
+            destination = URL(filePath: output ?? ".")
+                .appending(path: (relativePath as NSString).deletingPathExtension)
+        } else {
+            destination = URL(filePath: output ?? input.url.deletingPathExtension().lastPathComponent)
+        }
+        do {
+            let entries = try archive.extract(to: destination) { matches($0, types) }
+            print("\(entries.count)個のファイルを展開しました: \(destination.path)")
+        } catch ExtractionError.noMatchingResources where input.relativePath != nil {
+            // まとめて処理するときは、その種類を含まないページが混ざるのが普通なので、失敗に数えない
+            printError("\(input.messagePrefix)\(ExtractionError.noMatchingResources)")
+        }
     }
 }
 
-func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throws {
-    let destination = output.map { URL(filePath: $0) }
-        ?? URL(filePath: URL(filePath: path).deletingPathExtension().lastPathComponent)
-    let entries = try loadPrintingWarnings(path).extract(to: destination) { matches($0, types) }
-    print("\(entries.count)個のファイルを展開しました: \(destination.path)")
+func validate(_ path: String) throws -> Bool {
+    try forEachArchive(at: path) { input in
+        let (_, warnings) = try load(input)
+        for warning in warnings { print("\(input.messagePrefix)警告: \(warning)") }
+        print(input.messagePrefix + (warnings.isEmpty ? "有効です" : "有効です（警告\(warnings.count)件）"))
+    }
 }
 
-func validate(_ path: String) throws {
-    let (_, warnings) = try load(path)
-    for warning in warnings { print("警告: \(warning)") }
-    print(warnings.isEmpty ? "有効です" : "有効です（警告\(warnings.count)件）")
-}
-
-func run(_ arguments: [String]) throws {
+/// - Returns: すべてのファイルを処理できたか
+func run(_ arguments: [String]) throws -> Bool {
     guard let command = arguments.first else { throw UsageError(message: "コマンドを指定してください") }
     if ["-h", "--help", "help"].contains(command) {
         print(usage)
-        return
+        return true
     }
     if command == "version" {
         print("webarchive \(version)")
-        return
+        return true
     }
 
     var files: [String] = []
@@ -138,28 +240,22 @@ func run(_ arguments: [String]) throws {
     guard ["info", "list", "extract", "validate"].contains(command) else {
         throw UsageError(message: "不明なコマンドです: \(command)")
     }
-    guard files.count == 1 else { throw UsageError(message: "ファイルを1つ指定してください") }
+    guard files.count == 1 else { throw UsageError(message: "ファイルかフォルダーを1つ指定してください") }
 
     switch command {
-    case "info": try info(files[0])
-    case "list": try list(files[0], types: types, json: json)
-    case "extract": try extract(files[0], types: types, output: output)
-    default: try validate(files[0])
+    case "info": return try info(files[0])
+    case "list": return try list(files[0], types: types, json: json)
+    case "extract": return try extract(files[0], types: types, output: output)
+    default: return try validate(files[0])
     }
 }
 
 do {
-    try run(Array(CommandLine.arguments.dropFirst()))
+    exit(try run(Array(CommandLine.arguments.dropFirst())) ? 0 : 1)
 } catch let error as UsageError {
     printError("\(error.message)\n\n\(usage)")
     exit(2)
-} catch let error as InvalidArchiveError {
-    printError("無効なwebarchiveです: \(error)")
-    exit(1)
-} catch let error as ExtractionError {
-    printError("エラー: \(error)")
-    exit(1)
 } catch {
-    printError("エラー: \(error.localizedDescription)")
+    printError(describe(error))
     exit(1)
 }
