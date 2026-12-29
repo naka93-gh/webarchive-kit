@@ -171,29 +171,33 @@ struct ListItem: Encodable {
 }
 
 func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws -> Bool {
-    var items: [ListItem] = []
-    var hasFileColumn = false
-    let succeeded = try forEachArchive(at: path) { input in
-        hasFileColumn = input.relativePath != nil
-        items += try loadPrintingWarnings(input).entries.filter { matches($0, types) }
-            .map { ListItem(file: input.relativePath, entry: $0) }
+    let header = "FRAME\tSTATUS\tSIZE\tTYPE\tURL"
+    var hasJSONItem = false
+    let succeeded = try forEachArchive(at: path, prepare: { _ in
+        if !json { print("FILE\t" + header) }
+    }) { input in
+        let entries = try loadPrintingWarnings(input).entries
+        if !json && input.relativePath == nil { print(header) }
+        for entry in entries where matches(entry, types) {
+            if json {
+                let data = try ListItem(file: input.relativePath, entry: entry).prettyJSON()
+                let item = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\n", with: "\n  ")
+                print(hasJSONItem ? "," : "[")
+                print("  " + item, terminator: "")
+                hasJSONItem = true
+            } else {
+                let columns = [
+                    entry.frame.isEmpty ? "-" : entry.frame,
+                    entry.statusCode.map(String.init) ?? "-",
+                    String(entry.size),
+                    entry.mimeType ?? "-",
+                    entry.url ?? "-",
+                ]
+                print(((input.relativePath.map { [$0] } ?? []) + columns).joined(separator: "\t"))
+            }
+        }
     }
-    if json {
-        print(String(decoding: try items.prettyJSON(), as: UTF8.self))
-        return succeeded
-    }
-    print((hasFileColumn ? "FILE\t" : "") + "FRAME\tSTATUS\tSIZE\tTYPE\tURL")
-    for item in items {
-        let entry = item.entry
-        let columns = [
-            entry.frame.isEmpty ? "-" : entry.frame,
-            entry.statusCode.map(String.init) ?? "-",
-            String(entry.size),
-            entry.mimeType ?? "-",
-            entry.url ?? "-",
-        ]
-        print(((item.file.map { [$0] } ?? []) + columns).joined(separator: "\t"))
-    }
+    if json { print(hasJSONItem ? "\n]" : "[]") }
     return succeeded
 }
 

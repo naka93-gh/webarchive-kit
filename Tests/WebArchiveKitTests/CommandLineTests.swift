@@ -243,6 +243,31 @@ final class CommandLineTests {
         #expect(try files("in/a.webarchive") == [nil])
     }
 
+    @Test func 一覧は読み込めないファイルを挟んでも順序を保ち見出しを一度だけ出す() throws {
+        try writeArchive("in/1.webarchive")
+        try write(Data(), to: "in/2.webarchive")
+        try writeArchive("in/3.webarchive")
+        let table = try run(["list", "in"])
+        #expect(table.status == 1)
+        #expect(table.lines == [
+            "FILE\tFRAME\tSTATUS\tSIZE\tTYPE\tURL",
+            "1.webarchive\t-\t-\t1\ttext/html\thttps://example.com/",
+            "3.webarchive\t-\t-\t1\ttext/html\thttps://example.com/",
+            "",
+        ])
+        let json = try run(["list", "in", "--json"])
+        #expect(json.status == 1)
+        let items = try JSONSerialization.jsonObject(with: Data(json.stdout.utf8))
+        #expect((items as? [[String: Any]])?.compactMap { $0["file"] as? String } == ["1.webarchive", "3.webarchive"])
+    }
+
+    @Test func 一覧の絞り込みで該当なしなら見出しか空の配列を出す() throws {
+        try writeArchive("in/1.webarchive")
+        let arguments = ["list", "in", "--type", "css"]
+        #expect(try run(arguments).stdout == "FILE\tFRAME\tSTATUS\tSIZE\tTYPE\tURL\n")
+        #expect(try run(arguments + ["--json"]).stdout == "[]\n")
+    }
+
     @Test func フォルダーの検査は1つでも無効なら終了コード1にする() throws {
         try writeArchive("in/1.webarchive")
         #expect(try run(["validate", "in"]).status == 0)
