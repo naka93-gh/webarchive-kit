@@ -39,29 +39,39 @@ extension WebArchive {
 
         var allocator = ExtractionPathAllocator()
         var entries: [ResourceEntry] = []
-        var createdNames: Set<String> = []
+        var createdFiles: [URL] = []
+        var createdDirectories: [URL] = []
         var succeeded = false
         // 一部だけが残ると、再実行したときに展開済みのフォルダーと区別できない
         defer {
             if !succeeded {
-                for name in createdNames { try? fileManager.removeItem(at: destination.appending(path: name)) }
-                // 別の処理が置いたファイルを巻き込まないよう、空のときだけ削除できるrmdirを使う
+                // 別の処理が置いたファイルを巻き込まないよう、作成したファイルと空のフォルダーだけを削除する
+                for file in createdFiles { unlink(file.path) }
+                for directory in createdDirectories.reversed() { rmdir(directory.path) }
                 if !destinationExists { rmdir(destination.path) }
             }
         }
+
+        func createDirectory(_ directory: URL) throws {
+            guard !fileManager.fileExists(atPath: directory.path) else { return }
+            let parent = directory.deletingLastPathComponent()
+            if parent.path != directory.path { try createDirectory(parent) }
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: false)
+            createdDirectories.append(directory)
+        }
+
         for (resource, original) in resources {
             var entry = original
             // 条件で変わる連番が付かないよう、展開しないリソースにもパスを割り当てる
             let path = allocator.allocate(url: resource.url, mimeType: resource.mimeType, frame: entry.frame)
             guard isIncluded(original) else { continue }
-            createdNames.insert(String(path.prefix { $0 != "/" }))
             let file = destination.appending(path: path, directoryHint: .notDirectory)
-            try fileManager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try createDirectory(file.deletingLastPathComponent())
             try resource.data.write(to: file, options: .withoutOverwriting)
+            createdFiles.append(file)
             entry.extractedPath = path
             entries.append(entry)
         }
-        createdNames.insert(ExtractionPathAllocator.manifestName)
         let manifest = destination.appending(path: ExtractionPathAllocator.manifestName)
         try entries.prettyJSON().write(to: manifest, options: .withoutOverwriting)
         succeeded = true

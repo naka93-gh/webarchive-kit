@@ -113,6 +113,30 @@ final class WebArchiveExtractorTests {
         }
     }
 
+    @Test func 展開中に別の処理が置いたファイルは失敗しても残す() throws {
+        var parser = WebArchiveParser()
+        let archive = try parser.parse(plist([
+            "WebMainResource": resource(),
+            "WebSubresources": [resource("https://example.com/sub/page.html")],
+        ]))
+        let other = destination.appending(path: "example.com/other")
+        let manifest = destination.appending(path: "manifest.json")
+        let data = Data("別の処理".utf8)
+        #expect(throws: (any Error).self) {
+            try archive.extract(to: destination) { entry in
+                if entry.kind == .subresource {
+                    try? data.write(to: other)
+                    try? data.write(to: manifest)
+                }
+                return true
+            }
+        }
+        #expect(try Data(contentsOf: other) == data)
+        #expect(try Data(contentsOf: manifest) == data)
+        #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "example.com/index.html").path))
+        #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "example.com/sub").path))
+    }
+
     @Test func iframeの内容を別のフォルダーに保存する() throws {
         let inner: [String: Any] = ["WebMainResource": resource("about:blank")]
         let outer: [String: Any] = ["WebMainResource": resource(), "WebSubframeArchives": [inner]]
