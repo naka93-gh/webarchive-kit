@@ -7,6 +7,7 @@ public struct WebArchiveParser {
     public init() {}
 
     public mutating func parse(_ data: Data) throws -> WebArchive {
+        warnings.removeAll(keepingCapacity: true)
         let plist: Any
         do {
             plist = try PropertyListSerialization.propertyList(from: data, format: nil)

@@ -11,6 +11,19 @@ struct WebArchiveParserTests {
         #expect(parser.warnings.isEmpty)
     }
 
+    @Test func 同じパーサーで読み直すと前回の警告が消える() throws {
+        let incomplete = try plist(["WebMainResource": ["WebResourceMIMEType": "text/html"]])
+        var parser = WebArchiveParser()
+        _ = try parser.parse(incomplete)
+        #expect(!parser.warnings.isEmpty)
+        _ = try parser.parse(plist(["WebMainResource": resource()]))
+        #expect(parser.warnings.isEmpty)
+
+        _ = try parser.parse(incomplete)
+        #expect(throws: InvalidArchiveError.self) { try parser.parse(Data()) }
+        #expect(parser.warnings.isEmpty)
+    }
+
     @Test func plistでないデータは無効() {
         var parser = WebArchiveParser()
         #expect(throws: InvalidArchiveError.self) { try parser.parse(Data([0, 1, 2])) }
