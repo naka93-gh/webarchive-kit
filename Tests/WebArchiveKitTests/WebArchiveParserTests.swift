@@ -125,6 +125,11 @@ struct WebArchiveParserTests {
         ("<script>'<title>old</title>'</script><title>new</title>", "new"),
         ("<script>'<!--'</script><title>new</title><!-- -->", "new"),
         ("<!-- <title>old</title> -->", nil),
+        ("<html><body><svg><title>Logo</title></svg></body></html>", nil),
+        ("<SVG><svg></svg><title>Logo</title></SVG><title>Page</title>", "Page"),
+        ("<template><title>Sample</title></template><title>Page</title>", "Page"),
+        ("<svg/><title>Page</title>", "Page"),
+        ("<textarea><title>Sample</title></textarea><title>Page</title>", "Page"),
     ] as [(String, String?)])
     func ブラウザーと同じタイトルを取り出す(html: String, title: String?) throws {
         var parser = WebArchiveParser()

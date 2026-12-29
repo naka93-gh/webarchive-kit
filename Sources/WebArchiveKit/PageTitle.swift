@@ -11,12 +11,25 @@ extension WebResource {
     }
 
     private static func titleContent(in html: String) -> String? {
-        // コメントやスクリプトの中に書かれた「<title>」を拾わないよう、それらも一致させて読み飛ばす
-        let pattern = /<!--.*?-->|<(script|style)(?:\s[^>]*)?>.*?<\/\1\s*>|<title(?:\s[^>]*)?>(.*?)<\/title\s*>/
-            .ignoresCase().dotMatchesNewlines()
+        // コメントやスクリプト内のタグを読み飛ばし、SVGやテンプレートの入れ子を追跡する
+        let pattern = #/
+            <!--.*?-->
+            | <(script|style|textarea)(?:\s[^>]*)?>.*?</\1\s*>
+            | <(/?)(svg|template)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>
+            | <title(?:\s[^>]*)?>(.*?)</title\s*>
+            /#.ignoresCase().dotMatchesNewlines()
         var rest = html[...]
+        var containers: [String] = []
         while let match = rest.firstMatch(of: pattern) {
-            if let title = match.2 { return String(title) }
+            if let tag = match.3?.lowercased() {
+                if match.2 == "/" {
+                    if containers.last == tag { containers.removeLast() }
+                } else if !match.0.hasSuffix("/>") {
+                    containers.append(tag)
+                }
+            } else if containers.isEmpty, let title = match.4 {
+                return String(title)
+            }
             rest = rest[match.range.upperBound...]
         }
         return nil
