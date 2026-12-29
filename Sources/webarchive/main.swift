@@ -57,7 +57,9 @@ func describe(_ error: Error) -> String {
 ///
 /// フォルダーのときは、一部が失敗しても残りを処理する
 /// - Returns: すべて成功したか
-func forEachArchive(at path: String, _ body: (Input) throws -> Void) throws -> Bool {
+func forEachArchive(
+    at path: String, prepare: ([String]) -> Void = { _ in }, _ body: (Input) throws -> Void
+) throws -> Bool {
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
         try body(Input(path: path, relativePath: nil))
@@ -66,6 +68,7 @@ func forEachArchive(at path: String, _ body: (Input) throws -> Void) throws -> B
 
     let paths = try findWebArchives(in: URL(filePath: path))
     guard !paths.isEmpty else { throw NoArchivesError(path: path) }
+    prepare(paths)
     var failureCount = 0
     for relativePath in paths {
         let input = Input(
@@ -194,9 +197,51 @@ func list(_ path: String, types: [ResourceTypeFilter], json: Bool) throws -> Boo
     return succeeded
 }
 
+/// 他のアーカイブの展開先と重なるときだけ、フォルダー名に連番を付ける
+func extractionPaths(_ paths: [String], inPlace: Bool) -> [String: String] {
+    func key(_ path: String) -> String {
+        path.folding(options: .caseInsensitive, locale: nil)
+    }
+
+    let names = paths.map { ($0 as NSString).deletingPathExtension }
+    let reserved = Set(names.map(key))
+    var used: Set<String> = []
+    // 入力と同じ場所では、既存の同名フォルダーを従来どおりスキップする
+    if !inPlace {
+        for name in names {
+            var parent = (name as NSString).deletingLastPathComponent
+            while !parent.isEmpty {
+                used.insert(key(parent))
+                parent = (parent as NSString).deletingLastPathComponent
+            }
+        }
+    }
+
+    var result: [String: String] = [:]
+    for (path, name) in zip(paths, names) {
+        var candidate = name
+        if used.contains(key(name)) {
+            var number = 2
+            repeat {
+                candidate = "\(name)-\(number)"
+                number += 1
+            } while reserved.contains(key(candidate)) || used.contains(key(candidate))
+        }
+        used.insert(key(candidate))
+        result[path] = candidate
+    }
+    return result
+}
+
 func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throws -> Bool {
     var counts = (extracted: 0, skipped: 0, failed: 0)
-    let completed = try forEachArchive(at: path) { input in
+    let root = output ?? "."
+    let directory = URL(filePath: root)
+    var destinations: [String: String] = [:]
+    let completed = try forEachArchive(at: path, prepare: { paths in
+        let inPlace = directory.resolvingSymlinksInPath().path == URL(filePath: path).resolvingSymlinksInPath().path
+        destinations = extractionPaths(paths, inPlace: inPlace)
+    }) { input in
         guard let relativePath = input.relativePath else {
             let destination = URL(filePath: output ?? input.url.deletingPathExtension().lastPathComponent)
             let entries = try loadPrintingWarnings(input).extract(to: destination) { matches($0, types) }
@@ -204,25 +249,26 @@ func extract(_ path: String, types: [ResourceTypeFilter], output: String?) throw
             return
         }
 
-        let root = output ?? "."
         if counts == (0, 0, 0) { print("展開先: \(root)\n") }
-        // 別のサブフォルダーにある同名のファイルが、同じ展開先にならないようにする
-        let destination = URL(filePath: root).appending(path: (relativePath as NSString).deletingPathExtension)
+        let original = (relativePath as NSString).deletingPathExtension
+        let name = destinations[relativePath] ?? original
+        let destination = directory.appending(path: name)
+        let label = name == original ? relativePath : "\(relativePath) → \(name)"
         do {
             let (archive, warnings) = try load(input)
             let entries = try archive.extract(to: destination) { matches($0, types) }
             let warningCount = warnings.isEmpty ? "" : "、警告\(warnings.count)件"
-            print("[ok]    \(relativePath)（\(entries.count)個\(warningCount)）")
+            print("[ok]    \(label)（\(entries.count)個\(warningCount)）")
             for warning in warnings { print("        警告: \(warning)") }
             counts.extracted += 1
         } catch ExtractionError.destinationNotEmpty {
             // 途中で止まった展開や、一部の種類だけの展開かもしれないため、「展開済み」とは表示しない
             let reason = isUnrelatedFolder(destination, besides: input)
                 ? "同名のフォルダーがあるため展開できません。-oで別の展開先を指定してください" : "展開先あり"
-            print("[skip]  \(relativePath)（\(reason)）")
+            print("[skip]  \(label)（\(reason)）")
             counts.skipped += 1
         } catch ExtractionError.noMatchingResources {
-            print("[skip]  \(relativePath)（該当なし）")
+            print("[skip]  \(label)（該当なし）")
             counts.skipped += 1
         } catch {
             let reason = (error as? InvalidArchiveError)?.description ?? error.localizedDescription

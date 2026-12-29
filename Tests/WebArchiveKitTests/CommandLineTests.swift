@@ -254,6 +254,20 @@ final class CommandLineTests {
         ])
     }
 
+    @Test func 展開先が親子になるときは他の展開先を避けて連番を付ける() throws {
+        try writeArchive("in/a.webarchive", subresources: [resource("https://b/")])
+        try writeArchive("in/a/b.webarchive")
+        try writeArchive("in/a-2.webarchive")
+        let arguments = ["extract", "in", "-o", "out"]
+        let output = try run(arguments)
+        #expect(output.status == 0)
+        #expect(output.stdout.contains("a.webarchive → a-3"))
+        #expect(exists("out/a-3/b/index.html"))
+        #expect(exists("out/a/b/manifest.json"))
+        #expect(exists("out/a-2/manifest.json"))
+        #expect(try run(arguments).stdout.contains("展開 0件、スキップ 3件、失敗 0件"))
+    }
+
     @Test func フォルダーの展開結果を集計する() throws {
         try writeArchive("in/1.webarchive", subresources: [resource("https://example.com/a.css", mime: "text/css")])
         try writeArchive("in/2.webarchive")
@@ -293,7 +307,7 @@ final class CommandLineTests {
         #expect(try run(["extract", "."]).lines.contains(
             "[skip]  page.webarchive（同名のフォルダーがあるため展開できません。-oで別の展開先を指定してください）"))
         #expect(try run(["extract", "."]).lines.contains("[skip]  c.webarchive（展開先あり）"))
-        #expect(try run(["extract", ".", "-o", "out"]).lines.contains("[ok]    page.webarchive（1個）"))
+        #expect(try run(["extract", ".", "-o", "out"]).lines.contains("[ok]    page.webarchive → page-2（1個）"))
     }
 
     @Test func フォルダーの展開はスキップだけなら終了コード0にする() throws {
